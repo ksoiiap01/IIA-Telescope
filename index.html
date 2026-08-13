@@ -48,10 +48,6 @@
     background:transparent; color:var(--muted); font-weight:600; font-size:0.72rem; line-height:1.2; }
   .mode-toggle button.active{ background:var(--accent); color:white; }
 
-  .altaz-note{ font-size:0.74rem; color:#8a5c0c; background:#fff5e0; border:1px solid #f0d99a;
-    border-radius:9px; padding:7px 10px; margin-bottom:12px; display:none; }
-  .altaz-note.show{ display:block; }
-
   .cards-grid{ display:block; }
 
   .card{
@@ -146,12 +142,6 @@
     <button id="modeSidereal" onclick="setSystemMode('sidereal')">Sidereal<br>(2 motor)</button>
   </div>
 
-  <div class="altaz-note" id="altazNote">
-    ⚠ Alt-Az tracking rate shown here is a fixed approximation (both axes move continuously).
-    Real alt-az rates vary through the night — use the Hz/RPM guiding input on each motor to
-    nudge the rate if you see drift.
-  </div>
-
   <div class="cards-grid">
 
   <!-- MOTOR 1 - PRIMARY (Coelostat only) -->
@@ -206,8 +196,8 @@
       <div class="row">
         <label>Steps/rev</label>
         <select id="steps2" onchange="onDriveChange(2)">
-          <option value="6400">6400 (pulse/rev)</option>
-          <option value="2000" selected>2000 (steps/rev)</option>
+          <option value="6400" selected>6400 (pulse/rev)</option>
+          <option value="2000">2000 (steps/rev)</option>
           <option value="20000">20000 (steps/rev)</option>
         </select>
       </div>
@@ -250,8 +240,8 @@
       <div class="row">
         <label>Steps/rev</label>
         <select id="steps3" onchange="onDriveChange(3)">
-          <option value="6400">6400 (pulse/rev)</option>
-          <option value="2000" selected>2000 (steps/rev)</option>
+          <option value="6400" selected>6400 (pulse/rev)</option>
+          <option value="2000">2000 (steps/rev)</option>
           <option value="20000">20000 (steps/rev)</option>
         </select>
       </div>
@@ -502,8 +492,6 @@ function setSystemMode(mode) {
   document.getElementById("mode4in").classList.toggle("active", mode === '4in');
   document.getElementById("modeCoelostat").classList.toggle("active", mode === 'coelostat');
   document.getElementById("modeSidereal").classList.toggle("active", mode === 'sidereal');
-
-  document.getElementById("altazNote").classList.toggle("show", mode === '4in');
 
   // Motor 1 (primary) only exists in Coelostat mode
   const showPrimary = mode === 'coelostat';
