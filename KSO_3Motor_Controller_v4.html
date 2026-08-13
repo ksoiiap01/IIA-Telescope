@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Telescope Motor Control v4</title>
+<style>
+  :root{
+    --bg:#eaf4fb; --panel:#ffffff; --border:#c7dfef;
+    --accent:#2f80c9; --accent-dark:#1d5f9e;
+    --text:#12324a; --muted:#5d84a0;
+    --green:#1fa971; --red:#e0473f; --amber:#e29a1c;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; font-family:-apple-system,Segoe UI,Roboto,sans-serif;
+    background:var(--bg); color:var(--text);
+    min-height:100vh; padding:16px; display:flex; justify-content:center;
+  }
+  .app{ width:100%; max-width:520px; }
+  h1{ font-size:1.2rem; margin:4px 0 2px; color:var(--text); }
+  .sub{ color:var(--muted); font-size:0.8rem; margin-bottom:10px; }
+
+  /* ── ESP32 connection status banner ── */
+  .devstatus{
+    display:flex; align-items:center; gap:10px;
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:12px; padding:10px 14px; margin-bottom:14px;
+    box-shadow:0 1px 3px rgba(18,50,74,0.06);
+  }
+  .devstatus .dot{
+    width:11px; height:11px; border-radius:50%;
+    background:var(--red); flex-shrink:0;
+    box-shadow:0 0 0 4px rgba(224,71,63,0.15);
+    transition:background .2s, box-shadow .2s;
+  }
+  .devstatus .dot.online{
+    background:var(--green);
+    box-shadow:0 0 0 4px rgba(31,169,113,0.15);
+  }
+  .devstatus .info{ flex:1; }
+  .devstatus .info .label{ font-weight:700; font-size:0.9rem; }
+  .devstatus .info .meta{ font-size:0.74rem; color:var(--muted); margin-top:1px; }
+
+  .mode-toggle{ display:flex; background:var(--panel); border:1px solid var(--border);
+    border-radius:12px; padding:4px; margin-bottom:8px; box-shadow:0 1px 3px rgba(18,50,74,0.06); gap:3px; }
+  .mode-toggle button{ flex:1; padding:9px 3px; border:none; border-radius:9px;
+    background:transparent; color:var(--muted); font-weight:600; font-size:0.72rem; line-height:1.2; }
+  .mode-toggle button.active{ background:var(--accent); color:white; }
+
+  .altaz-note{ font-size:0.74rem; color:#8a5c0c; background:#fff5e0; border:1px solid #f0d99a;
+    border-radius:9px; padding:7px 10px; margin-bottom:12px; display:none; }
+  .altaz-note.show{ display:block; }
+
+  .cards-grid{ display:block; }
+
+  .card{
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:14px; padding:14px; margin-bottom:12px;
+    box-shadow:0 1px 3px rgba(18,50,74,0.06);
+  }
+  .card h2{ font-size:0.85rem; text-transform:uppercase; letter-spacing:.04em;
+    color:var(--muted); margin:0 0 10px; display:flex; justify-content:space-between; align-items:center;}
+  .state-pill{ font-size:0.7rem; padding:2px 8px; border-radius:20px; background:#e3edf5; color:var(--muted); }
+  .state-pill.running{ background:var(--green); color:#eafff5; }
+
+  /* ── Drive setup (steps/rev + gear) ── */
+  .drivesetup{
+    background:#f4f9fc; border:1px solid var(--border); border-radius:10px;
+    padding:10px; margin-bottom:10px;
+  }
+  .drivesetup .row{ display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+  .drivesetup .row:last-child{ margin-bottom:0; }
+  .drivesetup label{ font-size:0.78rem; color:var(--muted); min-width:64px; }
+  .drivesetup select, .drivesetup input[type=number]{
+    flex:1; padding:7px 8px; border-radius:7px; border:1px solid var(--border);
+    background:#ffffff; color:var(--text); font-size:0.85rem;
+  }
+  .geartoggle{ display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text); flex:none; }
+  .geartoggle input[type=checkbox]{ width:16px; height:16px; }
+  .gearratiowrap{ display:flex; align-items:center; gap:5px; margin-left:auto; }
+  .gearratiowrap span{ font-size:0.76rem; color:var(--muted); }
+  .gearratio{ flex:none !important; width:64px !important; padding:6px 6px !important; text-align:center; }
+  .gearratio:disabled{ background:#eaf0f5 !important; color:var(--muted); }
+  .computed{ font-size:0.78rem; color:var(--accent-dark); font-weight:600; margin-top:2px; }
+
+  .btn-row{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:8px; }
+  button{
+    font-size:0.92rem; font-weight:600; padding:11px 6px; border-radius:9px;
+    border:1px solid var(--border); background:#f2f8fc; color:var(--text);
+    cursor:pointer;
+  }
+  button:active{ transform:scale(0.97); }
+  button.stopbtn{ background:var(--red); border-color:#b8352e; color:white; }
+  button.trackbtn{ background:var(--green); color:white; border-color:#158056; grid-column:1/-1; padding:13px; }
+
+  .presets-dropdown{
+    width:100%; margin:8px 0; padding:11px 10px; border-radius:9px;
+    border:1px solid var(--border); background:#eef5fa; color:var(--text);
+    font-size:0.9rem; font-weight:600; appearance:none;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%235d84a0' stroke-width='3'><path d='M6 9l6 6 6-6'/></svg>");
+    background-repeat:no-repeat; background-position:right 10px center;
+  }
+
+  .customrow{ display:flex; gap:6px; align-items:center; margin-top:6px; flex-wrap:wrap; }
+  .customrow input[type=number]{ flex:1 1 90px; padding:9px; border-radius:8px; border:1px solid var(--border);
+    background:#f7fbfd; color:var(--text); font-size:0.9rem; min-width:0; }
+  .customrow select{ flex:1 1 118px; padding:9px 6px; border-radius:8px; border:1px solid var(--border);
+    background:#f7fbfd; color:var(--text); font-size:0.82rem; }
+  .customrow button{ padding:9px 14px; background:#dfeaf3; flex:none; }
+  .maxnote{ font-size:0.72rem; color:var(--muted); margin-top:4px; }
+
+  .estop{ width:100%; padding:15px; background:#c0392f; color:white; font-size:1rem;
+    border-radius:12px; margin-top:4px; border:none; }
+  .conn{ font-size:0.78rem; color:var(--muted); text-align:center; margin-top:10px; }
+
+  /* ── Desktop / wide-screen layout ── */
+  @media (min-width:760px){
+    body{ padding:28px; }
+    .app{ max-width:980px; }
+    h1{ font-size:1.5rem; }
+    .mode-toggle button{ font-size:0.85rem; padding:11px 6px; }
+    .cards-grid{ display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:start; }
+    .card{ margin-bottom:0; }
+    .estop{ max-width:480px; margin-left:auto; margin-right:auto; display:block; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>🔭 Telescope Motor Control</h1>
+  <div class="sub">Wireless tracking — 4″ Alt-Az / Coelostat / Sidereal Equatorial</div>
+
+  <!-- ESP32 WiFi connection status -->
+  <div class="devstatus">
+    <div class="dot" id="devDot"></div>
+    <div class="info">
+      <div class="label" id="devLabel">Checking ESP32…</div>
+      <div class="meta" id="devMeta">Waiting for first status update</div>
+    </div>
+  </div>
+
+  <div class="mode-toggle">
+    <button id="mode4in" class="active" onclick="setSystemMode('4in')">4″ Telescope<br>(Alt-Az)</button>
+    <button id="modeCoelostat" onclick="setSystemMode('coelostat')">Coelostat<br>(3 motor)</button>
+    <button id="modeSidereal" onclick="setSystemMode('sidereal')">Sidereal<br>(2 motor)</button>
+  </div>
+
+  <div class="altaz-note" id="altazNote">
+    ⚠ Alt-Az tracking rate shown here is a fixed approximation (both axes move continuously).
+    Real alt-az rates vary through the night — use the Hz/RPM guiding input on each motor to
+    nudge the rate if you see drift.
+  </div>
+
+  <div class="cards-grid">
+
+  <!-- MOTOR 1 - PRIMARY (Coelostat only) -->
+  <div class="card" id="panel1">
+    <h2>Primary Mirror (Motor 1) <span class="state-pill" id="state1">stopped</span></h2>
+
+    <div class="drivesetup">
+      <div class="row">
+        <label>Steps/rev</label>
+        <select id="steps1" onchange="onDriveChange(1)">
+          <option value="6400">6400 (pulse/rev)</option>
+          <option value="2000">2000 (steps/rev)</option>
+          <option value="20000" selected>20000 (steps/rev)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label class="geartoggle"><input type="checkbox" id="gear1" checked onchange="onGearToggle(1)"> Through gear</label>
+        <div class="gearratiowrap">
+          <span>Ratio</span>
+          <input type="number" class="gearratio" id="gearratio1" value="410" min="1" step="1" oninput="onDriveChange(1)">
+          <span>: 1</span>
+        </div>
+      </div>
+      <div class="computed" id="computed1">Sun Track (7.5"/sec) → — Hz</div>
+    </div>
+
+    <button class="trackbtn" onclick="startSunTrack(1)">☀ Start Sun Track</button>
+    <div class="btn-row" style="margin-top:8px;">
+      <button onclick="moveMotor(1,'-')">East</button>
+      <button onclick="moveMotor(1,'+')">West</button>
+      <button class="stopbtn" onclick="stopMotor(1)">Stop</button>
+    </div>
+    <select class="presets-dropdown" id="presets1" onchange="onPresetChange(1)"></select>
+    <div class="customrow">
+      <input type="number" id="custom1" placeholder="Value" step="0.0001">
+      <select id="customunit1">
+        <option value="hz">Hz</option>
+        <option value="rpm_motor">RPM (motor)</option>
+        <option value="rpm_output">RPM (output)</option>
+      </select>
+      <button onclick="setCustom(1)">Set</button>
+    </div>
+    <div class="computed" id="rpmline1">— Hz → — RPM</div>
+    <div class="maxnote">Max 200,000 Hz · decimals allowed</div>
+  </div>
+
+  <!-- MOTOR 2 - RA (all modes) -->
+  <div class="card" id="panel2">
+    <h2>RA (Motor 2) <span class="state-pill" id="state2">stopped</span></h2>
+
+    <div class="drivesetup">
+      <div class="row">
+        <label>Steps/rev</label>
+        <select id="steps2" onchange="onDriveChange(2)">
+          <option value="6400">6400 (pulse/rev)</option>
+          <option value="2000" selected>2000 (steps/rev)</option>
+          <option value="20000">20000 (steps/rev)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label class="geartoggle"><input type="checkbox" id="gear2" checked onchange="onGearToggle(2)"> Through gear</label>
+        <div class="gearratiowrap">
+          <span>Ratio</span>
+          <input type="number" class="gearratio" id="gearratio2" value="400" min="1" step="1" oninput="onDriveChange(2)">
+          <span>: 1</span>
+        </div>
+      </div>
+      <div class="computed" id="computed2">Sun Track (15"/sec) → — Hz</div>
+    </div>
+
+    <button class="trackbtn" id="trackbtn2" onclick="startSunTrack(2)">☀ Start Sun Track</button>
+    <div class="btn-row" style="margin-top:8px;">
+      <button onclick="moveMotor(2,'-')" id="btn2neg">East</button>
+      <button onclick="moveMotor(2,'+')" id="btn2pos">West</button>
+      <button class="stopbtn" onclick="stopMotor(2)">Stop</button>
+    </div>
+    <select class="presets-dropdown" id="presets2" onchange="onPresetChange(2)"></select>
+    <div class="customrow">
+      <input type="number" id="custom2" placeholder="Value" step="0.0001">
+      <select id="customunit2">
+        <option value="hz">Hz</option>
+        <option value="rpm_motor">RPM (motor)</option>
+        <option value="rpm_output">RPM (output)</option>
+      </select>
+      <button onclick="setCustom(2)">Set</button>
+    </div>
+    <div class="computed" id="rpmline2">— Hz → — RPM</div>
+    <div class="maxnote">Max 99,999 Hz · decimals allowed</div>
+  </div>
+
+  <!-- MOTOR 3 - DEC (all modes) -->
+  <div class="card" id="panel3">
+    <h2>DEC (Motor 3) <span class="state-pill" id="state3">stopped</span></h2>
+
+    <div class="drivesetup">
+      <div class="row">
+        <label>Steps/rev</label>
+        <select id="steps3" onchange="onDriveChange(3)">
+          <option value="6400">6400 (pulse/rev)</option>
+          <option value="2000" selected>2000 (steps/rev)</option>
+          <option value="20000">20000 (steps/rev)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label class="geartoggle"><input type="checkbox" id="gear3" onchange="onGearToggle(3)"> Through gear</label>
+        <div class="gearratiowrap">
+          <span>Ratio</span>
+          <input type="number" class="gearratio" id="gearratio3" value="1" min="1" step="1" oninput="onDriveChange(3)">
+          <span>: 1</span>
+        </div>
+      </div>
+      <div class="computed" id="computed3">Sun Track (15"/sec) → — Hz</div>
+    </div>
+
+    <button class="trackbtn" id="trackbtn3" onclick="startSunTrack(3)">☀ Start Sun Track</button>
+    <div class="btn-row" style="margin-top:8px;">
+      <button onclick="moveMotor(3,'-')">North</button>
+      <button onclick="moveMotor(3,'+')">South</button>
+      <button class="stopbtn" onclick="stopMotor(3)">Stop</button>
+    </div>
+    <select class="presets-dropdown" id="presets3" onchange="onPresetChange(3)"></select>
+    <div class="customrow">
+      <input type="number" id="custom3" placeholder="Value" step="0.0001">
+      <select id="customunit3">
+        <option value="hz">Hz</option>
+        <option value="rpm_motor">RPM (motor)</option>
+        <option value="rpm_output">RPM (output)</option>
+      </select>
+      <button onclick="setCustom(3)">Set</button>
+    </div>
+    <div class="computed" id="rpmline3">— Hz → — RPM</div>
+    <div class="maxnote">Max 99,999 Hz · decimals allowed</div>
+  </div>
+
+  </div><!-- /cards-grid -->
+
+  <button class="estop" onclick="emergencyStopAll()">■ EMERGENCY STOP (ALL MOTORS)</button>
+  <div class="conn" id="connMsg">Connecting to Firebase...</div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+// ───────────── Firebase config ─────────────
+const firebaseConfig = {
+  apiKey: "AIzaSyB28y8EpuV8MjwOAiy-MPIhDWKvBkIEbZ4",
+  authDomain: "kso-telescope-control.firebaseapp.com",
+  databaseURL: "https://kso-telescope-control-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "kso-telescope-control",
+  storageBucket: "kso-telescope-control.firebasestorage.app",
+  messagingSenderId: "870179077860",
+  appId: "1:870179077860:web:8bc13dd52e3300d1a6f6f1",
+  measurementId: "G-YJLB3K1LMZ"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+const commandRef = db.ref("motors/command");
+const statusRef  = db.ref("motors/status");
+
+// ───────────── Presets, ported directly from the Python GUI ─────────────
+const PRIMARY_PRESETS   = [["1x",48], ["2x",2000], ["5x",10000], ["10x",18000]];
+const SECONDARY_PRESETS = [["1x",5], ["2x",20], ["5x",50], ["10x",100], ["20x",200], ["50x",500], ["100x",1000]];
+const MAX_FREQ = {1: 200000, 2: 99999, 3: 99999};
+
+let currentFreq = {1: 48, 2: 20, 3: 20};
+let currentDir  = {1: '+', 2: '+', 3: '+'};
+let systemMode  = '4in';   // '4in' -> alt-az both axes track (15"/sec approx)
+                            // 'coelostat' -> equatorial, primary tracks (7.5"/sec)
+                            // 'sidereal'  -> equatorial, RA tracks (15"/sec)
+
+function buildPresets(motorId, presets) {
+  const el = document.getElementById("presets" + motorId);
+  el.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Speed —";
+  el.appendChild(placeholder);
+  presets.forEach(([label, hz]) => {
+    const o = document.createElement("option");
+    o.value = hz;
+    o.textContent = `${label}  (${hz} Hz)`;
+    el.appendChild(o);
+  });
+}
+buildPresets(1, PRIMARY_PRESETS);
+buildPresets(2, SECONDARY_PRESETS);
+buildPresets(3, SECONDARY_PRESETS);
+
+function onPresetChange(motorId) {
+  const sel = document.getElementById("presets" + motorId);
+  const hz = parseFloat(sel.value);
+  if (isNaN(hz)) return;   // placeholder chosen
+  currentFreq[motorId] = hz;
+  document.getElementById("custom" + motorId).value = hz;
+  document.getElementById("customunit" + motorId).value = "hz";
+  refreshRpmLine(motorId);
+}
+
+// ───────────── Custom guiding input: accepts Hz OR RPM (motor/output) ─────────────
+function setCustom(motorId) {
+  const raw = parseFloat(document.getElementById("custom" + motorId).value);
+  if (isNaN(raw) || raw <= 0) { alert("Enter a valid value"); return; }
+
+  const unit   = document.getElementById("customunit" + motorId).value;
+  const steps  = getStepsPerRev(motorId);
+  const gearEl = document.getElementById("gear" + motorId);
+  const geared = gearEl ? gearEl.checked : false;
+  const ratio  = geared ? getGearRatio(motorId) : 1;
+
+  let hz;
+  if (unit === "hz") {
+    hz = raw;
+  } else if (unit === "rpm_motor") {
+    hz = (raw * steps) / 60;
+  } else { // rpm_output — only meaningful if geared
+    if (!geared) { alert("This motor isn't set to 'Through gear', so output RPM isn't defined. Use Hz or RPM (motor) instead."); return; }
+    const motorRpm = raw * ratio;
+    hz = (motorRpm * steps) / 60;
+  }
+
+  const max = MAX_FREQ[motorId];
+  if (hz > max) { alert(`That equals ${hz.toFixed(4)} Hz, which exceeds this motor's max (${max} Hz).`); return; }
+
+  currentFreq[motorId] = hz;
+  document.getElementById("presets" + motorId).value = "";
+  refreshRpmLine(motorId);
+}
+
+// ───────────── Sun-tracking frequency calculation ─────────────
+// freq_Hz = (rate_arcsec_per_sec / 1,296,000) * steps_per_rev * (gear ratio if geared else 1)
+// 1,296,000 = arcseconds in one full 360° revolution (360 * 3600)
+// Coelostat primary uses 7.5"/sec; RA (equatorial) and both 4" Alt-Az axes
+// use 15"/sec as a fixed-rate approximation. Gear ratio is a live-editable
+// field per motor (Primary 410, 4" RA 400, DEC 1 by default) so it can be
+// fine-tuned during mechanical setup without editing code.
+const ARCSEC_PER_REV = 1296000;
+const DEFAULT_GEAR_RATIO = 410;   // fallback only, if a ratio field is left blank/invalid
+
+function getGearRatio(motorId) {
+  const el = document.getElementById("gearratio" + motorId);
+  const val = parseFloat(el.value);
+  return (isNaN(val) || val <= 0) ? DEFAULT_GEAR_RATIO : val;
+}
+
+function getStepsPerRev(motorId) {
+  const el = document.getElementById("steps" + motorId);
+  return el ? parseFloat(el.value) : NaN;
+}
+
+function computeSunTrackHz(motorId) {
+  const rate = (systemMode === 'coelostat') ? 7.5 : 15;   // arcsec/sec
+  const steps = getStepsPerRev(motorId);
+  const geared = document.getElementById("gear" + motorId).checked;
+  const multiplier = geared ? getGearRatio(motorId) : 1;
+  return (rate * steps * multiplier) / ARCSEC_PER_REV;
+}
+
+// ───────────── RPM calculation ─────────────
+// Motor (driver shaft) RPM = (freq_Hz * 60) / steps_per_rev - this is how
+// fast the stepper motor itself spins, independent of any gearbox.
+// Output RPM = Motor RPM / gear ratio - this is the actual RPM of the
+// mirror/RA/DEC axis after the gearbox, i.e. the real-world tracking
+// speed, which is why it comes out as a tiny fraction of an RPM.
+function computeRpmInfo(motorId, hz) {
+  const steps = getStepsPerRev(motorId);
+  if (!steps || isNaN(steps) || isNaN(hz)) return null;
+  const motorRpm = (hz * 60) / steps;
+  const gearEl = document.getElementById("gear" + motorId);
+  const geared = gearEl ? gearEl.checked : false;
+  const outputRpm = geared ? (motorRpm / getGearRatio(motorId)) : null;
+  return { motorRpm, outputRpm };
+}
+
+function formatRpmText(info) {
+  if (!info) return "— RPM";
+  let txt = `${info.motorRpm.toFixed(4)} RPM (motor)`;
+  if (info.outputRpm !== null) txt += ` · ${info.outputRpm.toFixed(6)} RPM (output)`;
+  return txt;
+}
+
+function refreshRpmLine(motorId) {
+  const el = document.getElementById("rpmline" + motorId);
+  if (!el) return;
+  const hz = currentFreq[motorId];
+  const info = computeRpmInfo(motorId, hz);
+  el.textContent = `Current: ${hz} Hz → ${formatRpmText(info)}`;
+}
+
+function refreshComputedDisplay(motorId) {
+  const el = document.getElementById("computed" + motorId);
+  if (!el) return;
+  const rate = (systemMode === 'coelostat') ? 7.5 : 15;
+  const hz = computeSunTrackHz(motorId);
+  const max = MAX_FREQ[motorId];
+  const info = computeRpmInfo(motorId, hz);
+  let warn = "";
+  if (hz > max) warn = "  ⚠ exceeds max!";
+  el.textContent = `Sun Track (${rate}"/sec) → ${hz.toFixed(5)} Hz · ${formatRpmText(info)}${warn}`;
+}
+
+function onGearToggle(motorId) {
+  const checked = document.getElementById("gear" + motorId).checked;
+  document.getElementById("gearratio" + motorId).disabled = !checked;
+  onDriveChange(motorId);
+}
+
+function onDriveChange(motorId) {
+  refreshComputedDisplay(motorId);
+  refreshRpmLine(motorId);
+}
+
+function startSunTrack(motorId) {
+  const hz = computeSunTrackHz(motorId);
+  const max = MAX_FREQ[motorId];
+  if (hz > max) { alert(`Computed frequency ${hz.toFixed(5)} Hz exceeds this motor's max (${max} Hz). Check drive settings.`); return; }
+  currentFreq[motorId] = hz;
+  currentDir[motorId] = '+';   // default tracking direction
+  writeMotor(motorId, true, '+', hz);
+  document.getElementById("presets" + motorId).value = "";
+  refreshRpmLine(motorId);
+}
+
+// ───────────── Command senders ─────────────
+function writeMotor(motorId, run, direction, freq_hz) {
+  commandRef.child(String(motorId)).set({
+    run: run, direction: direction, freq_hz: freq_hz
+  }).catch(err => alert("Firebase write failed: " + err.message));
+}
+
+function moveMotor(motorId, direction) {
+  currentDir[motorId] = direction;
+  writeMotor(motorId, true, direction, currentFreq[motorId]);
+  refreshRpmLine(motorId);
+}
+
+function stopMotor(motorId) {
+  writeMotor(motorId, false, currentDir[motorId], currentFreq[motorId]);
+}
+
+function emergencyStopAll() {
+  [1,2,3].forEach(id => writeMotor(id, false, currentDir[id], currentFreq[id]));
+}
+
+// ───────────── System mode switch: '4in' | 'coelostat' | 'sidereal' ─────────────
+function setSystemMode(mode) {
+  systemMode = mode;
+
+  document.getElementById("mode4in").classList.toggle("active", mode === '4in');
+  document.getElementById("modeCoelostat").classList.toggle("active", mode === 'coelostat');
+  document.getElementById("modeSidereal").classList.toggle("active", mode === 'sidereal');
+
+  document.getElementById("altazNote").classList.toggle("show", mode === '4in');
+
+  // Motor 1 (primary) only exists in Coelostat mode
+  const showPrimary = mode === 'coelostat';
+  document.getElementById("panel1").style.display = showPrimary ? "block" : "none";
+  if (!showPrimary) stopMotor(1);   // safety: stop primary whenever leaving Coelostat mode
+
+  // Motor 2 (RA) tracks in every mode except Coelostat, where the primary
+  // mirror already handles the sun-following and a second track button
+  // would be redundant.
+  document.getElementById("trackbtn2").style.display = (mode === 'coelostat') ? "none" : "block";
+
+  // Motor 3 (DEC) only tracks in 4" Alt-Az mode, where both axes must move.
+  // In Coelostat / Sidereal (equatorial) it's manual pointing only.
+  document.getElementById("trackbtn3").style.display = (mode === '4in') ? "block" : "none";
+
+  refreshComputedDisplay(1);
+  refreshComputedDisplay(2);
+  refreshComputedDisplay(3);
+}
+setSystemMode('4in');
+
+// ───────────── ESP32 WiFi connection status ─────────────
+const OFFLINE_AFTER_MS = 3000;
+let lastStatusAt = 0;
+let lastRssi = null;
+
+function renderDeviceStatus(online) {
+  const dot   = document.getElementById("devDot");
+  const label = document.getElementById("devLabel");
+  const meta  = document.getElementById("devMeta");
+
+  dot.classList.toggle("online", online);
+
+  if (online) {
+    label.textContent = "ESP32 connected";
+    const secsAgo = Math.max(0, Math.round((Date.now() - lastStatusAt) / 1000));
+    const rssiTxt = (lastRssi !== null) ? ` · Wi-Fi signal ${lastRssi} dBm` : "";
+    meta.textContent = `Last update ${secsAgo}s ago${rssiTxt}`;
+  } else {
+    label.textContent = "ESP32 offline";
+    meta.textContent = lastStatusAt
+      ? `No update in over ${Math.round((Date.now() - lastStatusAt)/1000)}s — check power / Wi-Fi`
+      : "No status received yet — check power / Wi-Fi";
+  }
+}
+
+setInterval(() => {
+  const online = lastStatusAt > 0 && (Date.now() - lastStatusAt) < OFFLINE_AFTER_MS;
+  renderDeviceStatus(online);
+}, 1000);
+
+// ───────────── Live status ─────────────
+statusRef.on("value", snap => {
+  const s = snap.val();
+  document.getElementById("connMsg").textContent = "Connected — live status below";
+  if (!s) return;
+
+  lastStatusAt = Date.now();
+  lastRssi = (typeof s.rssi === "number") ? s.rssi : null;
+  renderDeviceStatus(true);
+
+  [1,2,3].forEach(id => {
+    const m = s[String(id)];
+    const pill = document.getElementById("state" + id);
+    if (m && pill) {
+      pill.textContent = m.state + (m.freq_hz ? ` · ${m.freq_hz}Hz · ${m.direction}` : "");
+      pill.classList.toggle("running", m.state === "running");
+    }
+  });
+}, err => {
+  document.getElementById("connMsg").textContent = "Firebase error: " + err.message;
+});
+
+// Initial computed-frequency display + gear-ratio field enabled state + RPM lines
+document.getElementById("gearratio1").disabled = !document.getElementById("gear1").checked;
+document.getElementById("gearratio2").disabled = !document.getElementById("gear2").checked;
+document.getElementById("gearratio3").disabled = !document.getElementById("gear3").checked;
+refreshComputedDisplay(1);
+refreshComputedDisplay(2);
+refreshComputedDisplay(3);
+refreshRpmLine(1);
+refreshRpmLine(2);
+refreshRpmLine(3);
+</script>
+</body>
+</html>
